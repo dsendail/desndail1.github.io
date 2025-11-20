@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>奔跑之芯：配速与训练规划</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary': '#2563eb', // Blue
+                        'secondary': '#f97316', // Orange
+                        'background': '#f1f5f9', // Light Gray
+                        'card': '#ffffff',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom scrollbar for better aesthetics */
+        .scrollbar-w-2::-webkit-scrollbar {
+            width: 0.5rem;
+            height: 0.5rem;
+        }
+        .scrollbar-track-blue-lighter::-webkit-scrollbar-track {
+            background-color: #f1f5f9;
+        }
+        .scrollbar-thumb-blue::-webkit-scrollbar-thumb {
+            background-color: #2563eb;
+            border-radius: 9999px;
+        }
+        .scrollbar-thumb-rounded::-webkit-scrollbar-thumb {
+            border-radius: 9999px;
+        }
+    </style>
+    <!-- Firebase Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Log levels for debugging
+        // setLogLevel('debug'); 
+
+        window.firebase = {
+            initializeApp,
+            getAuth,
+            signInAnonymously,
+            signInWithCustomToken,
+            onAuthStateChanged,
+            getFirestore,
+            doc,
+            getDoc,
+            setDoc
+        };
+    </script>
+</head>
+<body class="bg-background font-sans min-h-screen p-4 md:p-8">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 transition-opacity duration-300" style="display: none;">
+        <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-primary"></div>
+        <p class="ml-4 text-white text-lg">加载中...</p>
+    </div>
+
+    <!-- Main Container -->
+    <div id="app-container" class="max-w-6xl mx-auto">
+        
+        <!-- Header -->
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-extrabold text-gray-900 mb-2">奔跑之芯 (PaceCore)</h1>
+            <p class="text-lg text-secondary font-medium">个性化配速规划与训练指南</p>
+            <p id="user-id-display" class="text-xs text-gray-500 mt-2">用户ID: 认证中...</p>
+        </header>
+
+        <!-- Main Grid Layout -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+            <!-- Column 1: Pace Calculator -->
+            <div class="lg:col-span-1 bg-card p-6 rounded-xl shadow-lg h-fit">
+                <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">配速计算器</h2>
+                <form id="pace-calculator-form" class="space-y-4">
+                    <!-- Distance Input -->
+                    <div>
+                        <label for="calc-distance" class="block text-sm font-medium text-gray-700">距离 (公里)</label>
+                        <select id="calc-distance" class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary transition duration-150">
+                            <option value="5">5 公里</option>
+                            <option value="10">10 公里</option>
+                            <option value="21.0975">半程马拉松 (21.0975 km)</option>
+                            <option value="42.195">全程马拉松 (42.195 km)</option>
+                        </select>
+                    </div>
+
+                    <div class="flex space-x-2">
+                        <!-- Time Input: Hours -->
+                        <div class="flex-1">
+                            <label for="calc-time-h" class="block text-sm font-medium text-gray-700">小时 (H)</label>
+                            <input type="number" id="calc-time-h" value="0" min="0" class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary">
+                        </div>
+                        <!-- Time Input: Minutes -->
+                        <div class="flex-1">
+                            <label for="calc-time-m" class="block text-sm font-medium text-gray-700">分钟 (M)</label>
+                            <input type="number" id="calc-time-m" value="0" min="0" max="59" class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary">
+                        </div>
+                        <!-- Time Input: Seconds -->
+                        <div class="flex-1">
+                            <label for="calc-time-s" class="block text-sm font-medium text-gray-700">秒 (S)</label>
+                            <input type="number" id="calc-time-s" value="0" min="0" max="59" class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary">
+                        </div>
+                    </div>
+
+                    <button type="submit" class="w-full bg-primary text-white py-3 rounded-lg font-semibold hover:bg-blue-600 transition duration-300 shadow-md">计算配速</button>
+                </form>
+
+                <!-- Pace Result Display -->
+                <div id="pace-result" class="mt-6 p-4 bg-blue-50 border-l-4 border-primary rounded-lg">
+                    <p class="text-sm text-gray-600">配速结果将显示在这里。</p>
+                </div>
+            </div>
+
+            <!-- Column 2: Profile & Goal Setting -->
+            <div class="lg:col-span-2 bg-card p-6 rounded-xl shadow-lg">
+                <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">设定个人资料与训练目标</h2>
+                <form id="training-profile-form" class="space-y-4">
+                    
+                    <!-- Basic Info -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label for="experience" class="block text-sm font-medium text-gray-700">跑步经验</label>
+                            <select id="experience" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-secondary focus:border-secondary">
+                                <option value="">选择经验等级</option>
+                                <option value="beginner">新手 (周跑量 &lt; 20km)</option>
+                                <option value="intermediate">中级 (周跑量 20-50km)</option>
+                                <option value="advanced">高级 (周跑量 &gt; 50km)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="current-weekly-km" class="block text-sm font-medium text-gray-700">当前周跑量 (公里)</label>
+                            <input type="number" id="current-weekly-km" min="0" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-secondary focus:border-secondary">
+                        </div>
+                        <div>
+                            <label for="recent-race-km" class="block text-sm font-medium text-gray-700">最近比赛距离 (公里)</label>
+                            <select id="recent-race-km" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-secondary focus:border-secondary">
+                                <option value="5">5 公里</option>
+                                <option value="10">10 公里</option>
+                                <option value="21.0975">半程马拉松 (21.0975 km)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Recent Time Input -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 border p-3 rounded-lg bg-gray-50">
+                        <p class="col-span-3 text-sm font-semibold text-gray-700">最近比赛时间 (用于估算当前能力)</p>
+                        <div>
+                            <label for="recent-time-h" class="block text-sm text-gray-600">小时 (H)</label>
+                            <input type="number" id="recent-time-h" value="0" min="0" class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                        </div>
+                        <div>
+                            <label for="recent-time-m" class="block text-sm text-gray-600">分钟 (M)</label>
+                            <input type="number" id="recent-time-m" value="0" min="0" max="59" class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                        </div>
+                        <div>
+                            <label for="recent-time-s" class="block text-sm text-gray-600">秒 (S)</label>
+                            <input type="number" id="recent-time-s" value="0" min="0" max="59" class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                        </div>
+                    </div>
+
+                    <!-- Goal Setting -->
+                    <h3 class="text-xl font-semibold text-gray-800 pt-2 border-t mt-4">训练目标</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label for="goal-race" class="block text-sm font-medium text-gray-700">目标比赛距离</label>
+                            <select id="goal-race" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-secondary focus:border-secondary">
+                                <option value="">选择目标距离</option>
+                                <option value="5">5 公里</option>
+                                <option value="10">10 公里</option>
+                                <option value="21.0975">半程马拉松 (21.0975 km)</option>
+                                <option value="42.195">全程马拉松 (42.195 km)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="goal-date" class="block text-sm font-medium text-gray-700">目标比赛日期</label>
+                            <input type="date" id="goal-date" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg focus:ring-secondary focus:border-secondary">
+                        </div>
+                        <div class="flex space-x-2">
+                            <div class="flex-1">
+                                <label for="goal-time-h" class="block text-sm font-medium text-gray-700">目标时间 (H)</label>
+                                <input type="number" id="goal-time-h" value="0" min="0" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                            </div>
+                            <div class="flex-1">
+                                <label for="goal-time-m" class="block text-sm font-medium text-gray-700">目标时间 (M)</label>
+                                <input type="number" id="goal-time-m" value="0" min="0" max="59" required class="mt-1 w-full p-3 border border-gray-300 rounded-lg">
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <button type="submit" class="w-full bg-secondary text-white py-3 rounded-lg font-semibold hover:bg-orange-600 transition duration-300 shadow-md">
+                        生成并保存我的训练计划
+                    </button>
+                </form>
+            </div>
+            
+            <!-- Column 3: Training Plan Display -->
+            <div class="lg:col-span-3 bg-card p-6 rounded-xl shadow-lg mt-6 lg:mt-0">
+                <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">我的个性化训练方案</h2>
+                
+                <div id="plan-loading-status" class="text-center text-sm text-gray-500 mb-4">加载您的训练数据...</div>
+
+                <div id="pace-zones" class="mb-6 p-4 border rounded-lg bg-blue-50" style="display: none;">
+                    <h3 class="text-lg font-bold text-primary mb-2">训练配速区间 (基于目标)</h3>
+                    <div id="pace-zones-content" class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                        <!-- Pace zones will be injected here -->
+                    </div>
+                </div>
+
+                <!-- Training Plan Table -->
+                <div id="training-plan-container" class="overflow-x-auto scrollbar-w-2 scrollbar-track-blue-lighter scrollbar-thumb-blue scrollbar-thumb-rounded h-[600px] border rounded-lg" style="display: none;">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50 sticky top-0 z-10">
+                            <tr>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">周次</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">周跑量 (km)</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">周一/二 (轻松/休息)</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">周三/四 (间歇/节奏跑)</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">周五/六 (轻松/休息)</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">周日 (长距离跑)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="training-plan-body" class="bg-white divide-y divide-gray-200">
+                            <!-- Plan details will be injected here -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <div id="plan-no-data" class="text-center p-8 border border-dashed rounded-lg text-gray-500 mt-4" style="display: none;">
+                    <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    <p class="mt-1">请在上方表单中输入信息并生成您的训练计划。</p>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Notification/Modal Area -->
+        <div id="notification-area" class="fixed bottom-4 right-4 space-y-2 z-50">
+            <!-- Notifications will appear here -->
+        </div>
+
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script type="module">
+        // Firebase modules are imported via the script tag above and attached to window.firebase
+        const { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, getFirestore, doc, getDoc, setDoc, onAuthStateChanged } = window.firebase;
+
+        // Global variables provided by the environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId = null;
+        let isAuthReady = false;
+
+        /*******************************************************
+         * Utility Functions
+         *******************************************************/
+
+        /**
+         * 显示临时通知
+         * @param {string} message - 消息内容
+         * @param {string} type - 消息类型 ('success', 'error', 'info')
+         */
+        function showNotification(message, type = 'info') {
+            const area = document.getElementById('notification-area');
+            const colorMap = {
+                success: 'bg-green-500',
+                error: 'bg-red-500',
+                info: 'bg-blue-500'
+            };
+            const notification = document.createElement('div');
+            notification.className = `${colorMap[type]} text-white p-3 rounded-lg shadow-xl transition-transform transform translate-x-full duration-300 w-64`;
+            notification.textContent = message;
+
+            area.appendChild(notification);
+
+            // Animate in
+            setTimeout(() => {
+                notification.classList.remove('translate-x-full');
+            }, 10);
+
+            // Animate out and remove
+            setTimeout(() => {
+                notification.classList.add('translate-x-full');
+                setTimeout(() => notification.remove(), 300);
+            }, 5000);
+        }
+
+        /**
+         * 将总秒数转换为分:秒格式 (e.g., 300 -> 05:00)
+         * @param {number} totalSeconds - 总秒数
+         * @returns {string} - 分:秒格式
+         */
+        function formatPace(totalSeconds) {
+            if (totalSeconds <= 0) return '00:00';
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = Math.floor(totalSeconds % 60);
+            return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        }
+
+        /**
+         * 将总秒数转换为 H:MM:SS 格式
+         * @param {number} totalSeconds - 总秒数
+         * @returns {string} - H:MM:SS 格式
+         */
+        function formatTime(totalSeconds) {
+            if (totalSeconds <= 0) return '0:00:00';
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = Math.floor(totalSeconds % 60);
+            return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        }
+
+        /**
+         * 从表单输入中获取总秒数
+         * @param {string} hId - 小时输入框ID
+         * @param {string} mId - 分钟输入框ID
+         * @param {string} sId - 秒输入框ID
+         * @returns {number} - 总秒数
+         */
+        function getTimeInSeconds(hId, mId, sId) {
+            const h = parseInt(document.getElementById(hId)?.value || 0);
+            const m = parseInt(document.getElementById(mId)?.value || 0);
+            const s = parseInt(document.getElementById(sId)?.value || 0);
+            return (h * 3600) + (m * 60) + s;
+        }
+
+        /*******************************************************
+         * Pace Calculator Logic
+         *******************************************************/
+
+        /**
+         * 处理配速计算表单提交
+         */
+        function handlePaceCalculate(e) {
+            e.preventDefault();
+            
+            const distance = parseFloat(document.getElementById('calc-distance').value);
+            const totalTimeSeconds = getTimeInSeconds('calc-time-h', 'calc-time-m', 'calc-time-s');
+            const resultDiv = document.getElementById('pace-result');
+
+            if (distance <= 0 || totalTimeSeconds <= 0) {
+                resultDiv.innerHTML = `<p class="text-red-600">请输入有效的距离和时间。</p>`;
+                return;
+            }
+
+            // 计算配速 (秒/公里)
+            const paceSecondsPerKm = totalTimeSeconds / distance;
+            const paceFormatted = formatPace(paceSecondsPerKm);
+
+            resultDiv.innerHTML = `
+                <p class="text-gray-900 font-bold text-xl">预计配速: <span class="text-primary">${paceFormatted} /km</span></p>
+                <p class="text-sm text-gray-600 mt-1">这意味着你在 ${distance} 公里中，平均每公里用时 ${paceFormatted}。</p>
+            `;
+        }
+
+        /*******************************************************
+         * Training Plan Logic (Simplified VDOT based on Goal Pace)
+         *******************************************************/
+        
+        /**
+         * 根据目标配速（秒/公里）计算训练区间的配速
+         * @param {number} goalPaceSeconds - 目标配速（秒/公里）
+         * @returns {Object} - 包含 E, T, I, L 配速秒数
+         */
+        function calculateTrainingPaces(goalPaceSeconds) {
+            // 定义配速调整 (秒/公里)
+            const adjustment = {
+                E: 90,   // 轻松跑 (Easy): 慢于目标 90秒
+                L: 60,   // 长距离跑 (Long): 慢于目标 60秒
+                T: -10,  // 节奏跑 (Tempo): 快于目标 10秒
+                I: -30   // 间歇跑 (Interval): 快于目标 30秒
+            };
+
+            const paces = {};
+            paces.E = goalPaceSeconds + adjustment.E;
+            paces.L = goalPaceSeconds + adjustment.L;
+            paces.T = goalPaceSeconds + adjustment.T;
+            paces.I = goalPaceSeconds + adjustment.I;
+
+            // 确保所有配速都是正数
+            for (const key in paces) {
+                if (paces[key] < 0) paces[key] = 300; // 最慢配速设置为 5:00/km (300秒)
+            }
+            
+            return {
+                E: formatPace(paces.E),
+                L: formatPace(paces.L),
+                T: formatPace(paces.T),
+                I: formatPace(paces.I),
+            };
+        }
+
+        /**
+         * 生成 16 周训练计划
+         * @param {object} profile - 用户训练数据
+         * @param {object} trainingPaces - 训练配速区间
+         * @returns {Array} - 16周的训练计划
+         */
+        function generateTrainingPlan(profile, trainingPaces) {
+            const plan = [];
+            const weeks = 16;
+            let currentWeeklyKm = profile.currentWeeklyKm;
+
+            // 目标比赛距离决定跑量曲线
+            let peakWeeklyKm;
+            if (profile.goalRace === '42.195') {
+                peakWeeklyKm = currentWeeklyKm + 40; // 目标全马，增加跑量
+            } else if (profile.goalRace === '21.0975') {
+                peakWeeklyKm = currentWeeklyKm + 25; // 目标半马
+            } else {
+                peakWeeklyKm = currentWeeklyKm + 10; // 目标短距离
+            }
+
+            const kmIncreasePerBlock = (peakWeeklyKm - currentWeeklyKm) / 3;
+            const longRunMultiplier = parseFloat(profile.goalRace) / 4.2; // roughly 10k, half, full
+
+            for (let w = 1; w <= weeks; w++) {
+                let currentKm;
+                let phase;
+
+                if (w <= 4) { phase = '基础期 (Base)'; }
+                else if (w <= 12) { phase = '构建期 (Build)'; }
+                else if (w <= 14) { phase = '巅峰期 (Peak)'; }
+                else { phase = '减量期 (Taper)'; }
+
+                // 跑量调整 (3周增加，1周恢复)
+                if (w % 4 === 0 && w < 13) {
+                    currentKm = currentWeeklyKm * 0.7; // 恢复周减量 30%
+                } else if (w >= 13) {
+                    // 减量期 (Taper)
+                    currentKm = peakWeeklyKm * (1 - (w - 12) * 0.2); // 逐渐减少跑量
+                } else {
+                    // 增加期 (Base/Build)
+                    const block = Math.floor((w - 1) / 4);
+                    const weekInBlock = (w - 1) % 4;
+                    currentKm = currentWeeklyKm + (kmIncreasePerBlock * block) + (kmIncreasePerBlock * (weekInBlock / 3) * 0.5);
+                }
+
+                currentKm = Math.round(Math.max(currentKm, 10)); // 确保跑量不低于 10km
+
+                const longRunKm = Math.round(currentKm * 0.35); // 长距离占周跑量约 35%
+                const intervalKm = Math.round(currentKm * 0.15); // 间歇跑占约 15%
+                const tempoKm = Math.round(currentKm * 0.15); // 节奏跑占约 15%
+                const easyKm = Math.round(currentKm * 0.35); // 轻松跑占约 35%
+
+                plan.push({
+                    week: w,
+                    phase: phase,
+                    totalKm: currentKm,
+                    day12: `休息 / 轻松跑 ${Math.round(easyKm/2)}km (${trainingPaces.E})`,
+                    day34: `节奏跑 ${tempoKm}km (${trainingPaces.T}) 或 间歇跑 (如 6x${Math.round(intervalKm/6)}km @ ${trainingPaces.I})`,
+                    day56: `休息 / 轻松跑 ${Math.round(easyKm/2)}km (${trainingPaces.E})`,
+                    day7: `长距离跑 ${longRunKm}km (${trainingPaces.L})`
+                });
+
+                // Update base for next block (if not taper)
+                if (w % 4 === 0 && w < 13) {
+                    currentWeeklyKm = Math.max(currentWeeklyKm, currentKm / 0.7);
+                }
+            }
+            return plan;
+        }
+
+        /*******************************************************
+         * Firestore / UI Rendering
+         *******************************************************/
+
+        /**
+         * 渲染训练配速区间到 UI
+         * @param {object} paces - 格式化后的配速区间
+         */
+        function renderPaceZones(paces, goalPaceFormatted) {
+            const content = document.getElementById('pace-zones-content');
+            document.getElementById('pace-zones').style.display = 'block';
+            content.innerHTML = `
+                <div class="p-2 border rounded bg-white">
+                    <p class="font-medium text-gray-700">目标配速 (G)</p>
+                    <p class="text-lg font-bold text-secondary">${goalPaceFormatted} /km</p>
+                </div>
+                <div class="p-2 border rounded bg-white">
+                    <p class="font-medium text-gray-700">轻松跑 (E)</p>
+                    <p class="text-lg font-bold text-blue-700">${paces.E} /km</p>
+                </div>
+                <div class="p-2 border rounded bg-white">
+                    <p class="font-medium text-gray-700">节奏跑 (T)</p>
+                    <p class="text-lg font-bold text-orange-700">${paces.T} /km</p>
+                </div>
+                <div class="p-2 border rounded bg-white">
+                    <p class="font-medium text-gray-700">间歇跑 (I)</p>
+                    <p class="text-lg font-bold text-red-700">${paces.I} /km</p>
+                </div>
+            `;
+        }
+
+        /**
+         * 渲染训练计划到表格
+         * @param {Array} plan - 训练计划数据
+         */
+        function renderTrainingPlan(plan) {
+            const tbody = document.getElementById('training-plan-body');
+            tbody.innerHTML = '';
+            
+            if (plan.length === 0) {
+                document.getElementById('plan-no-data').style.display = 'block';
+                document.getElementById('training-plan-container').style.display = 'none';
+                return;
+            }
+
+            document.getElementById('plan-no-data').style.display = 'none';
+            document.getElementById('training-plan-container').style.display = 'block';
+
+            plan.forEach(weekData => {
+                const isTaper = weekData.phase.includes('减量');
+                const rowClass = isTaper ? 'bg-yellow-50 font-semibold' : 'hover:bg-gray-100';
+                
+                const row = document.createElement('tr');
+                row.className = rowClass;
+                row.innerHTML = `
+                    <td class="px-3 py-3 whitespace-nowrap text-sm text-gray-900 font-bold">${weekData.week} (${weekData.phase.split(' ')[0]})</td>
+                    <td class="px-3 py-3 whitespace-nowrap text-sm text-gray-500">${weekData.totalKm} km</td>
+                    <td class="px-3 py-3 whitespace-wrap text-xs text-gray-800">${weekData.day12}</td>
+                    <td class="px-3 py-3 whitespace-wrap text-xs text-gray-800">${weekData.day34}</td>
+                    <td class="px-3 py-3 whitespace-wrap text-xs text-gray-800">${weekData.day56}</td>
+                    <td class="px-3 py-3 whitespace-wrap text-xs text-gray-800">${weekData.day7}</td>
+                `;
+                tbody.appendChild(row);
+            });
+        }
+
+
+        /**
+         * 从 Firestore 加载用户数据
+         */
+        async function loadProfile() {
+            if (!db || !userId) return;
+
+            document.getElementById('plan-loading-status').textContent = '加载您的训练数据...';
+            
+            try {
+                const docRef = doc(db, `artifacts/${appId}/users/${userId}/running_data/profile`);
+                const docSnap = await getDoc(docRef);
+
+                if (docSnap.exists()) {
+                    const profileData = docSnap.data();
+                    console.log("Profile loaded:", profileData);
+                    
+                    // 填充表单
+                    document.getElementById('experience').value = profileData.experience || '';
+                    document.getElementById('current-weekly-km').value = profileData.currentWeeklyKm || '';
+                    document.getElementById('recent-race-km').value = profileData.recentRaceKm || '5';
+                    
+                    const recentTime = formatTime(profileData.recentRaceTimeSeconds || 0).split(':');
+                    document.getElementById('recent-time-h').value = parseInt(recentTime[0]);
+                    document.getElementById('recent-time-m').value = parseInt(recentTime[1]);
+                    document.getElementById('recent-time-s').value = parseInt(recentTime[2]);
+
+                    document.getElementById('goal-race').value = profileData.goalRace || '42.195';
+                    document.getElementById('goal-date').value = profileData.goalDate || '';
+                    
+                    const goalTime = formatTime(profileData.goalTimeSeconds || 0).split(':');
+                    document.getElementById('goal-time-h').value = parseInt(goalTime[0]);
+                    document.getElementById('goal-time-m').value = parseInt(goalTime[1]);
+
+                    // 渲染计划
+                    if (profileData.plan && profileData.goalPaceSeconds) {
+                        const paces = calculateTrainingPaces(profileData.goalPaceSeconds);
+                        const goalPaceFormatted = formatPace(profileData.goalPaceSeconds);
+                        renderPaceZones(paces, goalPaceFormatted);
+                        renderTrainingPlan(profileData.plan);
+                        document.getElementById('plan-loading-status').textContent = `上次更新：${new Date().toLocaleTimeString('zh-CN')}`;
+                        showNotification('训练计划加载成功！', 'success');
+                    }
+                } else {
+                    document.getElementById('plan-loading-status').textContent = '未找到历史数据，请填写表单生成计划。';
+                    document.getElementById('plan-no-data').style.display = 'block';
+                    document.getElementById('training-plan-container').style.display = 'none';
+                    document.getElementById('pace-zones').style.display = 'none';
+                }
+            } catch (error) {
+                console.error("Error loading profile:", error);
+                document.getElementById('plan-loading-status').textContent = '加载数据失败。';
+                showNotification('加载历史数据失败：' + error.message, 'error');
+            }
+        }
+
+
+        /**
+         * 处理训练计划表单提交并保存数据
+         */
+        async function handlePlanGenerateAndSave(e) {
+            e.preventDefault();
+            if (!db || !userId) {
+                showNotification('认证尚未完成，请稍候再试。', 'error');
+                return;
+            }
+
+            // 1. 收集数据
+            const profile = {
+                experience: document.getElementById('experience').value,
+                currentWeeklyKm: parseFloat(document.getElementById('current-weekly-km').value),
+                recentRaceKm: parseFloat(document.getElementById('recent-race-km').value),
+                recentRaceTimeSeconds: getTimeInSeconds('recent-time-h', 'recent-time-m', 'recent-time-s'),
+                goalRace: document.getElementById('goal-race').value,
+                goalDate: document.getElementById('goal-date').value,
+                goalTimeSeconds: getTimeInSeconds('goal-time-h', 'goal-time-m', 'goal-time-s'),
+                userId: userId
+            };
+            
+            if (!profile.goalRace || profile.goalTimeSeconds <= 0) {
+                 showNotification('请填写完整的训练目标！', 'error');
+                 return;
+            }
+
+            // 2. 计算核心配速
+            const goalPaceSecondsPerKm = profile.goalTimeSeconds / parseFloat(profile.goalRace);
+            profile.goalPaceSeconds = goalPaceSecondsPerKm; // 保存到 profile 中
+
+            const trainingPaces = calculateTrainingPaces(goalPaceSecondsPerKm);
+            const goalPaceFormatted = formatPace(goalPaceSecondsPerKm);
+
+            // 3. 生成训练计划
+            const generatedPlan = generateTrainingPlan(profile, trainingPaces);
+            profile.plan = generatedPlan;
+
+            // 4. 渲染 UI
+            renderPaceZones(trainingPaces, goalPaceFormatted);
+            renderTrainingPlan(generatedPlan);
+            
+            // 5. 保存到 Firestore
+            document.getElementById('loading-overlay').style.display = 'flex';
+            try {
+                const docRef = doc(db, `artifacts/${appId}/users/${userId}/running_data/profile`);
+                await setDoc(docRef, profile);
+                document.getElementById('plan-loading-status').textContent = `计划已保存并更新！`;
+                showNotification('训练计划生成并保存成功！', 'success');
+            } catch (error) {
+                console.error("Error saving profile:", error);
+                showNotification('保存数据失败：' + error.message, 'error');
+            } finally {
+                document.getElementById('loading-overlay').style.display = 'none';
+            }
+        }
+
+        /*******************************************************
+         * Initialization and Authentication
+         *******************************************************/
+
+        /**
+         * 初始化 Firebase 和认证
+         */
+        async function initApp() {
+            if (Object.keys(firebaseConfig).length === 0) {
+                console.error("Firebase config is missing.");
+                showNotification('Firebase 配置缺失，无法保存数据。', 'error');
+                return;
+            }
+
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+            
+            // 监听认证状态变化，并尝试登录
+            const unsubscribe = onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                    isAuthReady = true;
+                    document.getElementById('user-id-display').textContent = `用户ID: ${userId}`;
+                    console.log("Authentication successful, userId:", userId);
+                    unsubscribe(); // Stop listening after successful initial auth
+
+                    // 认证完成后加载历史数据
+                    await loadProfile();
+                } else if (!isAuthReady) {
+                    // Try to sign in with custom token or anonymously if the token is not available
+                    try {
+                        let userCredential;
+                        if (initialAuthToken) {
+                            userCredential = await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            userCredential = await signInAnonymously(auth);
+                        }
+                        userId = userCredential.user.uid;
+                        isAuthReady = true;
+                        document.getElementById('user-id-display').textContent = `用户ID: ${userId}`;
+                        console.log("Initial sign-in successful, userId:", userId);
+                        
+                        // 认证完成后加载历史数据
+                        await loadProfile();
+
+                    } catch (error) {
+                        console.error("Authentication failed:", error);
+                        document.getElementById('user-id-display').textContent = `用户ID: 认证失败`;
+                        showNotification('登录失败，无法使用存储功能。', 'error');
+                    }
+                }
+            });
+
+            // 注册事件监听器
+            document.getElementById('pace-calculator-form').addEventListener('submit', handlePaceCalculate);
+            document.getElementById('training-profile-form').addEventListener('submit', handlePlanGenerateAndSave);
+            
+            // 初始加载时，执行一次配速计算（默认值）
+            handlePaceCalculate(new Event('submit'));
+        }
+
+        window.onload = initApp;
+
+    </script>
+</body>
+</html>
